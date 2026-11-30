@@ -39,6 +39,21 @@
             .lang-btn.active {
                 @apply bg-blue-600 text-white shadow-sm hover:bg-blue-500;
             }
+            .hotkey-btn {
+                @apply px-3 py-1.5 bg-gray-800 border border-gray-700 rounded-md text-sm font-medium text-gray-200 hover:bg-gray-700 transition cursor-pointer;
+            }
+            .hotkey-btn.recording {
+                @apply border-blue-500 bg-blue-500/20 text-blue-400 ring-1 ring-blue-500 outline-none;
+            }
+            .hotkey-btn.error {
+                @apply border-red-500/60 text-red-400;
+            }
+            .hotkey-msg {
+                @apply mt-2 text-xs text-gray-400;
+            }
+            .hotkey-msg.error {
+                @apply text-red-400;
+            }
         }
     </style>
 </head>
@@ -59,6 +74,14 @@
                 <div class="w-11 h-6 bg-gray-700 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-gray-300 peer-checked:after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500"></div>
             </div>
         </label>
+    </div>
+
+    <div class="control-group">
+        <div class="flex items-center justify-between gap-3">
+            <span class="label-text" data-i18n="hotkey">Show/Hide Hotkey</span>
+            <button type="button" id="hotkey" class="hotkey-btn"></button>
+        </div>
+        <p id="hotkey-msg" class="hotkey-msg" hidden></p>
     </div>
 
     <div class="control-group">
