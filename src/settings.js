@@ -23,6 +23,13 @@ const i18n = {
     'en': {
         title: "⚙️ Settings",
         showCrosshair: "Show Crosshair",
+        hotkey: "Show/Hide Hotkey",
+        hotkeyNone: "None",
+        hotkeyChange: "Click to change",
+        hotkeyPress: "Press keys…",
+        hotkeyRecording: "Esc to cancel · Backspace to clear",
+        hotkeyNeedsModifier: "Add Ctrl or Alt — this key is used for typing",
+        hotkeyUnavailable: "{hotkey} is in use by another app",
         style: "Style",
         color: "Color",
         size: "Size",
@@ -35,6 +42,13 @@ const i18n = {
     'zh-TW': {
         title: "⚙️ 設定",
         showCrosshair: "顯示準星",
+        hotkey: "顯示/隱藏快捷鍵",
+        hotkeyNone: "未設定",
+        hotkeyChange: "點擊以變更",
+        hotkeyPress: "請按下按鍵…",
+        hotkeyRecording: "Esc 取消 · Backspace 清除",
+        hotkeyNeedsModifier: "請加上 Ctrl 或 Alt，此按鍵會用於打字",
+        hotkeyUnavailable: "{hotkey} 已被其他程式使用",
         style: "準星風格",
         color: "顏色",
         size: "大小",
@@ -48,6 +62,8 @@ const i18n = {
 
 let currentLang = 'en';
 
+const t = (key) => (i18n[currentLang] || i18n.en)[key];
+
 function applyTranslations() {
     document.querySelectorAll('[data-i18n]').forEach(el => {
         const key = el.getAttribute('data-i18n');
@@ -55,6 +71,7 @@ function applyTranslations() {
             el.textContent = i18n[currentLang][key];
         }
     });
+    renderHotkey();
 }
 
 let isUpdating = false;
@@ -112,7 +129,112 @@ langButtons.forEach(btn => {
     });
 });
 
-window.api.onInitSettings((settings) => {
+// --- Show/Hide hotkey ---
+
+const hotkeyBtn = document.getElementById('hotkey');
+const hotkeyMsg = document.getElementById('hotkey-msg');
+
+let hotkeyStatus = { hotkey: '', registered: true }; // as last reported by the main process
+let hotkeyNote = null; // [i18n key, hotkey]: message under the button, overrides the status message
+let recording = false;
+let heldModifiers = [];
+
+// Electron accelerator key names by KeyboardEvent.keyCode. On Windows, keyCode is the
+// virtual-key code that global hotkeys are registered with, so a recorded hotkey
+// follows the keyboard layout exactly the way the registered one will.
+const KEY_NAMES = {
+    8: 'Backspace', 9: 'Tab', 13: 'Enter', 32: 'Space', 33: 'PageUp', 34: 'PageDown',
+    35: 'End', 36: 'Home', 37: 'Left', 38: 'Up', 39: 'Right', 40: 'Down', 45: 'Insert',
+    46: 'Delete', 106: 'nummult', 107: 'numadd', 109: 'numsub', 110: 'numdec', 111: 'numdiv',
+    145: 'Scrolllock', 186: ';', 187: '=', 188: ',', 189: '-', 190: '.', 191: '/', 192: '`',
+    219: '[', 220: '\\', 221: ']', 222: "'"
+};
+
+function keyName(keyCode) {
+    if ((keyCode >= 48 && keyCode <= 57) || (keyCode >= 65 && keyCode <= 90)) return String.fromCharCode(keyCode); // 0-9, A-Z
+    if (keyCode >= 96 && keyCode <= 105) return 'num' + (keyCode - 96); // Numpad 0-9
+    if (keyCode >= 112 && keyCode <= 135) return 'F' + (keyCode - 111); // F1-F24
+    return KEY_NAMES[keyCode]; // undefined for modifiers and unsupported keys
+}
+
+// A hotkey is swallowed system-wide, so keys used for typing need Ctrl or Alt.
+const isTypingKey = (key) => key.length === 1 || ['Space', 'Tab', 'Enter', 'Backspace', 'Delete'].includes(key);
+
+const modifiersOf = (e) => [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Super'].filter(Boolean);
+
+const KEY_LABELS = { Super: 'Win', Scrolllock: 'ScrollLock', nummult: 'Num *', numadd: 'Num +', numsub: 'Num -', numdec: 'Num .', numdiv: 'Num /' };
+
+function formatHotkey(accelerator) {
+    if (!accelerator) return '';
+    return String(accelerator).split('+')
+        .map(key => KEY_LABELS[key] || key.replace(/^num(\d)$/, 'Num $1'))
+        .join(' + ');
+}
+
+function renderHotkey() {
+    const { hotkey, registered } = hotkeyStatus;
+    if (!recording) hotkeyBtn.textContent = formatHotkey(hotkey) || t('hotkeyNone');
+    else if (heldModifiers.length) hotkeyBtn.textContent = formatHotkey([...heldModifiers, '…'].join('+'));
+    else hotkeyBtn.textContent = t('hotkeyPress');
+    hotkeyBtn.title = recording ? '' : t('hotkeyChange');
+    hotkeyBtn.classList.toggle('recording', recording);
+    hotkeyBtn.classList.toggle('error', !recording && !registered);
+
+    const [msgKey, msgHotkey] = hotkeyNote || (registered ? [] : ['hotkeyUnavailable', hotkey]);
+    hotkeyMsg.hidden = !msgKey;
+    hotkeyMsg.textContent = msgKey ? t(msgKey).replace('{hotkey}', formatHotkey(msgHotkey)) : '';
+    hotkeyMsg.classList.toggle('error', msgKey !== 'hotkeyRecording');
+}
+
+function startRecording() {
+    recording = true;
+    heldModifiers = [];
+    hotkeyNote = ['hotkeyRecording'];
+    window.api.pauseHotkey();
+    renderHotkey();
+}
+
+// Ends recording by switching to `accelerator`; passing the current hotkey cancels.
+async function finishRecording(accelerator) {
+    recording = false;
+    hotkeyStatus = await window.api.setHotkey(accelerator);
+    hotkeyNote = hotkeyStatus.hotkey === accelerator ? null : ['hotkeyUnavailable', accelerator];
+    renderHotkey();
+}
+
+const cancelRecording = () => finishRecording(hotkeyStatus.hotkey);
+
+hotkeyBtn.addEventListener('click', () => (recording ? cancelRecording() : startRecording()));
+hotkeyBtn.addEventListener('blur', () => { if (recording) cancelRecording(); });
+
+document.addEventListener('keydown', (e) => {
+    if (!recording) return;
+    e.preventDefault(); // also keeps combos like Ctrl+W / Ctrl+R from triggering the window menu
+    heldModifiers = modifiersOf(e);
+    const key = keyName(e.keyCode);
+
+    if (e.key === 'Escape') return cancelRecording();
+    if ((key === 'Backspace' || key === 'Delete') && !heldModifiers.length) return finishRecording('');
+    if (!key) return renderHotkey(); // only modifiers so far
+    if (isTypingKey(key) && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        hotkeyNote = ['hotkeyNeedsModifier'];
+        return renderHotkey();
+    }
+    finishRecording([...heldModifiers, key].join('+'));
+});
+
+document.addEventListener('keyup', (e) => {
+    if (!recording) return;
+    e.preventDefault();
+    heldModifiers = modifiersOf(e);
+    renderHotkey();
+});
+
+// The hotkey was pressed: keep the checkbox in sync
+window.api.onVisibilityChanged((visible) => { inputs.visible.checked = visible; });
+
+window.api.onInitSettings((settings, status) => {
+    hotkeyStatus = status;
     isUpdating = true;
     Object.keys(settings).forEach(key => {
         if (inputs[key]) {
@@ -140,6 +262,7 @@ window.api.onInitSettings((settings) => {
         applyTranslations();
     }
 
+    renderHotkey();
     updateDisplays();
     isUpdating = false;
 });

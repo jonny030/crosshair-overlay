@@ -11,6 +11,7 @@ A customizable, transparent, and always-on-top crosshair overlay for Windows, bu
 ## Features
 
 - **Always on top & Transparent:** The crosshair stays above all other windows and ignores mouse clicks (won't interfere with your games).
+- **Global Hotkey:** Show or hide the crosshair from anywhere, even in-game, with `Ctrl+Alt+Shift+X`. Click the hotkey in the settings panel to change it.
 - **Live Settings Panel:** Instantly preview your changes without restarting the app.
 - **Multiple Styles:** Choose from Cross, Dot, Circle, T-Shape, or Cross + Dot.
 - **Fully Customizable:** Adjust Color, Size, Thickness, Gap, and Opacity.

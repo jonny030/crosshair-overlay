@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -9,6 +9,9 @@ app.commandLine.appendSwitch('disable-spell-checking');
 
 let overlayWindow;
 let settingsWindow;
+let settings;
+let hotkeyRegistered = false;
+let lastHotkeyPress = -Infinity;
 
 const settingsPath = path.join(app.getPath('userData'), 'settings.json');
 
@@ -22,7 +25,8 @@ const defaultSettings = {
     offsetX: 0,
     offsetY: 24,
     language: 'en',
-    visible: true
+    visible: true,
+    hotkey: 'Ctrl+Alt+Shift+X'
 };
 
 function loadSettings() {
@@ -33,7 +37,7 @@ function loadSettings() {
     } catch (error) {
         console.error('Failed to load settings', error);
     }
-    return defaultSettings;
+    return { ...defaultSettings };
 }
 
 function saveSettings(settings) {
@@ -44,8 +48,43 @@ function saveSettings(settings) {
     }
 }
 
+function updateSettings(changes) {
+    Object.assign(settings, changes);
+    saveSettings(settings);
+    overlayWindow.webContents.send('update-crosshair', settings);
+}
+
+function toggleVisible() {
+    updateSettings({ visible: !settings.visible });
+    settingsWindow.webContents.send('visibility-changed', settings.visible);
+}
+
+// Holding the hotkey makes Windows auto-repeat it (after a 500 ms delay by default),
+// which would make the crosshair flicker: only the first press of a burst toggles.
+function onHotkey() {
+    const now = performance.now();
+    if (now - lastHotkeyPress > 600) toggleVisible();
+    lastHotkeyPress = now;
+}
+
+// Makes `accelerator` the app's only global hotkey ('' = none). Returns false if it
+// can't be registered: taken by another app, or malformed (hand-edited settings.json).
+function registerHotkey(accelerator) {
+    globalShortcut.unregisterAll();
+    if (!accelerator) return true;
+    try {
+        return globalShortcut.register(accelerator, onHotkey);
+    } catch (error) {
+        console.error(`Invalid hotkey "${accelerator}"`, error);
+        return false;
+    }
+}
+
+function hotkeyStatus() {
+    return { hotkey: settings.hotkey, registered: hotkeyRegistered };
+}
+
 function createWindows() {
-    const settings = loadSettings();
     const primaryDisplay = screen.getPrimaryDisplay();
     const { width, height } = primaryDisplay.bounds;
 
@@ -74,14 +113,16 @@ function createWindows() {
         overlayWindow.webContents.send('update-crosshair', settings);
     });
 
-    // Create settings window
+    // Create settings window, centered in the work area and never taller than it
+    // (on small screens the panel scrolls instead of the title bar going off-screen)
+    const { workArea } = primaryDisplay;
     const settingsWidth = 400;
-    const settingsHeight = 870;
+    const settingsHeight = Math.min(950, workArea.height);
     settingsWindow = new BrowserWindow({
         width: settingsWidth,
         height: settingsHeight,
-        x: primaryDisplay.bounds.x + Math.floor((width - settingsWidth) / 2),
-        y: primaryDisplay.bounds.y + Math.floor((height - settingsHeight) / 2),
+        x: workArea.x + Math.floor((workArea.width - settingsWidth) / 2),
+        y: workArea.y + Math.floor((workArea.height - settingsHeight) / 2),
         title: 'Crosshair Settings',
         autoHideMenuBar: true,
         icon: path.join(__dirname, '../assets/icon.png'),
@@ -92,7 +133,7 @@ function createWindows() {
     
     settingsWindow.loadFile(path.join(__dirname, 'settings.html'));
     settingsWindow.webContents.on('did-finish-load', () => {
-        settingsWindow.webContents.send('init-settings', settings);
+        settingsWindow.webContents.send('init-settings', settings, hotkeyStatus());
     });
 
     // Closing settings exits the app for v1
@@ -100,9 +141,27 @@ function createWindows() {
 }
 
 app.whenReady().then(() => {
+    settings = loadSettings();
     createWindows();
-    ipcMain.on('settings-changed', (event, newSettings) => {
-        saveSettings(newSettings);
-        if (overlayWindow) overlayWindow.webContents.send('update-crosshair', newSettings);
+    hotkeyRegistered = registerHotkey(settings.hotkey);
+
+    ipcMain.on('settings-changed', (event, newSettings) => updateSettings(newSettings));
+
+    // While the settings window records a new hotkey, release the current one so
+    // pressing it gets recorded instead of toggling the crosshair.
+    ipcMain.on('pause-hotkey', () => globalShortcut.unregisterAll());
+
+    // Switches to `accelerator`; if that can't be registered, keeps the saved hotkey.
+    ipcMain.handle('set-hotkey', (event, accelerator) => {
+        hotkeyRegistered = registerHotkey(accelerator);
+        if (hotkeyRegistered) {
+            settings.hotkey = accelerator;
+            saveSettings(settings);
+        } else if (accelerator !== settings.hotkey) {
+            hotkeyRegistered = registerHotkey(settings.hotkey);
+        }
+        return hotkeyStatus();
     });
 });
+
+app.on('will-quit', () => globalShortcut.unregisterAll());
